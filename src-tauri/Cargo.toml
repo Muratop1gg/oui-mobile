@@ -6,7 +6,7 @@ authors = ["Muratop1gg"]
 license = "MIT"
 repository = ""
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.94"
 
 [lib]
 name = "oui_mobile_lib"
@@ -21,6 +21,6 @@ serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 tauri = { version = "2.13.1" }
 tauri-plugin-log = "2"
-tauri-plugin-http = "2"
-tauri-plugin-store = "2"
-tauri-plugin-opener = "2"
+tauri-plugin-http = "2.10"
+tauri-plugin-store = "2.5"
+tauri-plugin-opener = "2.7"
