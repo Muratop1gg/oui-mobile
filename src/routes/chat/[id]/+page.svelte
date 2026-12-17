@@ -10,8 +10,8 @@
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import MessageBubble from '#lib/components/chat/message-bubble.svelte';
-	import type { ChatEvent, ChatHistory, Message, Model } from '#lib/api/types.js';
-	import { activeBranch } from '#lib/chat.js';
+	import type { ChatEvent, ChatHistory, Model } from '#lib/api/types.js';
+	import { activeBranch, applyChatEvent } from '#lib/chat.js';
 	import { session } from '#lib/session.svelte.js';
 
 	let chatId = $state<string | null>(null);
@@ -66,20 +66,10 @@
 			if (!msg) return;
 			if (chatId && e.chat_id && e.chat_id !== chatId) return;
 			const { type, data } = e.data ?? {};
-			if (type === 'chat:completion') {
-				if (typeof data.content === 'string') {
-					msg.content = data.content;
-				} else if (Array.isArray(data.choices)) {
-					const delta = (data.choices[0] as { delta?: { content?: string } })?.delta?.content;
-					if (delta) msg.content += delta;
-				}
-				if (data.error) msg.error = data.error as Message['error'];
-				if (data.done) msg.done = true;
-				void scrollToBottom();
-			} else if (type === 'chat:message:error') {
-				msg.error = (data.error as Message['error']) ?? true;
-			} else if (type === 'chat:title' && typeof data === 'string') {
+			if (type === 'chat:title' && typeof data === 'string') {
 				title = data;
+			} else if (applyChatEvent(msg, type, data ?? {})) {
+				void scrollToBottom();
 			}
 		})
 	);
