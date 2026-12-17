@@ -6,7 +6,11 @@
 //     notification target (webhook) at it, once the user is signed in;
 //   - opens the chat of a tapped notification;
 //   - attaches files shared to the app (and screenshots) to the message being written;
-//   - `window.ouiMobile.captureScreen()` and a screen-capture fallback for getDisplayMedia.
+//   - `window.ouiMobile.captureScreen()` and a screen-capture fallback for getDisplayMedia;
+//   - `speechSynthesis` on top of Android text-to-speech (the WebView has none), for
+//     "Read aloud" and voice mode;
+//   - remembers the page for the next start and shows a small "connecting" mark while the
+//     server is not reachable yet; colors the system bars like the page.
 // Only pages of the configured server may call the native plugin (see set_config in the
 // oui-native plugin), so on any other page every call here just fails and nothing happens.
 (function () {
@@ -37,13 +41,20 @@
 
 	var config = null;
 
+	// Installed right away: Open WebUI reads speechSynthesis before the page is ready.
+	if (/Android/.test(navigator.userAgent)) installSpeech();
+
 	function start() {
 		invoke('get_config')
 			.then(function (c) {
 				if (!c || !c.server) return;
 				if (new URL(c.server).origin !== location.origin) return;
 				config = c;
+				invoke('page_ready').catch(log);
 				exposeApi();
+				watchConnection();
+				rememberPage();
+				followTheme();
 				takePending();
 				document.addEventListener('visibilitychange', function () {
 					if (document.visibilityState !== 'visible') return;
@@ -56,6 +67,314 @@
 			.catch(function () {
 				// Not the configured server (or not in the app): stay out of the way.
 			});
+	}
+
+	// ---- Last page, theme, connection mark ---------------------------------------------
+
+	function rememberPage() {
+		var timer = null;
+		function save() {
+			clearTimeout(timer);
+			timer = setTimeout(function () {
+				var path = location.pathname + location.search;
+				// Sign-in pages are not a place to come back to.
+				if (/^\/(auth|oauth|error)\b/.test(location.pathname)) return;
+				invoke('set_last_path', { path: path }).catch(log);
+			}, 500);
+		}
+		['pushState', 'replaceState'].forEach(function (name) {
+			var original = history[name];
+			history[name] = function () {
+				var result = original.apply(this, arguments);
+				save();
+				return result;
+			};
+		});
+		window.addEventListener('popstate', save);
+		save();
+	}
+
+	function followTheme() {
+		var last = '';
+		function update() {
+			var bg = getComputedStyle(document.body || document.documentElement).backgroundColor;
+			var m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/.exec(bg || '');
+			if (!m || m[4] === '0') {
+				// Transparent body: Open WebUI paints the html element (class "dark" or not).
+				var dark = document.documentElement.classList.contains('dark');
+				m = dark ? [0, 23, 23, 23] : [0, 255, 255, 255];
+			}
+			var r = +m[1],
+				g = +m[2],
+				b = +m[3];
+			var hex =
+				'#' +
+				[r, g, b]
+					.map(function (v) {
+						return ('0' + v.toString(16)).slice(-2);
+					})
+					.join('');
+			if (hex === last) return;
+			last = hex;
+			invoke('set_bars', { color: hex, dark: 0.299 * r + 0.587 * g + 0.114 * b < 128 }).catch(log);
+		}
+		update();
+		new MutationObserver(update).observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ['class', 'style']
+		});
+		setTimeout(update, 1500);
+	}
+
+	// A small spinning mark in the top corner while the server isn't answering: on start,
+	// after the app comes back from the background, and when the network drops.
+	function watchConnection() {
+		var mark = document.createElement('div');
+		mark.setAttribute('aria-hidden', 'true');
+		mark.style.cssText =
+			'position:fixed;top:8px;right:8px;z-index:2147483647;width:22px;height:22px;' +
+			'border-radius:50%;display:none;align-items:center;justify-content:center;' +
+			'background:rgba(127,127,127,.18);backdrop-filter:blur(6px);pointer-events:none;' +
+			'transition:opacity .25s;opacity:0';
+		mark.innerHTML =
+			'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+			'stroke-width="3" stroke-linecap="round" style="opacity:.75"><path d="M21 12a9 9 0 1 1-6.2-8.56">' +
+			'<animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" ' +
+			'dur="0.9s" repeatCount="indefinite"/></path></svg>';
+		var attached = false;
+		function show(on) {
+			if (!attached && document.body) {
+				document.body.appendChild(mark);
+				attached = true;
+			}
+			mark.style.color = document.documentElement.classList.contains('dark') ? '#fff' : '#111';
+			if (on) {
+				mark.style.display = 'flex';
+				requestAnimationFrame(function () {
+					mark.style.opacity = '1';
+				});
+			} else {
+				mark.style.opacity = '0';
+				setTimeout(function () {
+					if (mark.style.opacity === '0') mark.style.display = 'none';
+				}, 300);
+			}
+		}
+		var checking = false;
+		function check() {
+			if (checking) return;
+			checking = true;
+			show(true);
+			(function ping(delay) {
+				fetch('/health', { cache: 'no-store' })
+					.then(function (r) {
+						if (!r.ok) throw new Error(r.status);
+						checking = false;
+						// Give Open WebUI a moment to reconnect its socket and load the chat.
+						setTimeout(function () {
+							show(false);
+						}, 400);
+					})
+					.catch(function () {
+						setTimeout(function () {
+							ping(Math.min(delay * 2, 8000));
+						}, delay);
+					});
+			})(1000);
+		}
+		var hiddenAt = 0;
+		document.addEventListener('visibilitychange', function () {
+			if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+			else if (hiddenAt && Date.now() - hiddenAt > 15000) check();
+		});
+		window.addEventListener('offline', function () {
+			show(true);
+		});
+		window.addEventListener('online', check);
+		check();
+	}
+
+	// ---- Speech: speechSynthesis on Android text-to-speech -----------------------------
+
+	function installSpeech() {
+		var voices = [];
+		var queue = []; // utterances waiting or speaking, in order
+		var byId = {};
+		var nextId = 1;
+		var polling = null;
+		var listeners = {};
+
+		function fire(target, type, extra) {
+			var event = { type: type, target: target, utterance: target, charIndex: 0, elapsedTime: 0 };
+			if (extra) for (var k in extra) event[k] = extra[k];
+			var handler = target['on' + type];
+			if (typeof handler === 'function') {
+				try {
+					handler.call(target, event);
+				} catch (e) {
+					log(e);
+				}
+			}
+			(target.__listeners && target.__listeners[type]
+				? target.__listeners[type].slice()
+				: []
+			).forEach(function (fn) {
+				try {
+					fn.call(target, event);
+				} catch (e) {
+					log(e);
+				}
+			});
+		}
+
+		function addListener(type, fn) {
+			this.__listeners = this.__listeners || {};
+			(this.__listeners[type] = this.__listeners[type] || []).push(fn);
+		}
+		function removeListener(type, fn) {
+			var list = this.__listeners && this.__listeners[type];
+			if (list)
+				this.__listeners[type] = list.filter(function (f) {
+					return f !== fn;
+				});
+		}
+
+		function Utterance(text) {
+			this.text = text == null ? '' : String(text);
+			this.lang = '';
+			this.voice = null;
+			this.rate = 1;
+			this.pitch = 1;
+			this.volume = 1;
+			this.onstart = this.onend = this.onerror = this.onpause = this.onresume = null;
+			this.onboundary = this.onmark = null;
+		}
+		Utterance.prototype.addEventListener = addListener;
+		Utterance.prototype.removeEventListener = removeListener;
+
+		function finish(u, error) {
+			var i = queue.indexOf(u);
+			if (i !== -1) queue.splice(i, 1);
+			delete byId[u.__id];
+			synth.speaking = queue.length > 0;
+			synth.pending = queue.length > 1;
+			if (error) fire(u, 'error', { error: error });
+			else fire(u, 'end');
+			if (!queue.length && polling) {
+				clearInterval(polling);
+				polling = null;
+			}
+		}
+
+		function poll() {
+			invoke('tts_poll')
+				.then(function (r) {
+					(r.started || []).forEach(function (id) {
+						if (byId[id]) fire(byId[id], 'start');
+					});
+					(r.done || []).forEach(function (id) {
+						if (byId[id]) finish(byId[id]);
+					});
+				})
+				.catch(log);
+		}
+
+		var synth = {
+			speaking: false,
+			pending: false,
+			paused: false,
+			onvoiceschanged: null,
+			getVoices: function () {
+				return voices.slice();
+			},
+			speak: function (u) {
+				if (!u) return;
+				var id = 'u' + nextId++;
+				u.__id = id;
+				byId[id] = u;
+				queue.push(u);
+				synth.speaking = true;
+				synth.pending = queue.length > 1;
+				invoke('tts_speak', {
+					id: id,
+					text: u.text,
+					voice: u.voice ? u.voice.voiceURI || u.voice.name : null,
+					lang: u.lang || null,
+					rate: +u.rate || 1,
+					pitch: +u.pitch || 1,
+					volume: u.volume == null ? 1 : +u.volume
+				}).catch(function (e) {
+					finish(u, String(e));
+				});
+				if (!polling) polling = setInterval(poll, 150);
+			},
+			cancel: function () {
+				var waiting = queue.slice();
+				queue = [];
+				byId = {};
+				synth.speaking = synth.pending = false;
+				invoke('tts_stop').catch(log);
+				waiting.forEach(function (u) {
+					fire(u, 'end');
+				});
+			},
+			pause: function () {
+				// Android TTS can't pause; stop instead (the page treats it as the end).
+				synth.cancel();
+			},
+			resume: function () {},
+			addEventListener: function (type, fn) {
+				(listeners[type] = listeners[type] || []).push(fn);
+			},
+			removeEventListener: function (type, fn) {
+				listeners[type] = (listeners[type] || []).filter(function (f) {
+					return f !== fn;
+				});
+			},
+			dispatchEvent: function () {
+				return true;
+			}
+		};
+
+		function loadVoices(attempt) {
+			invoke('tts_voices')
+				.then(function (r) {
+					voices = (r.voices || []).map(function (v) {
+						return {
+							name: v.name,
+							voiceURI: v.voiceURI,
+							lang: v.lang,
+							localService: true,
+							default: !!v.default
+						};
+					});
+					var event = { type: 'voiceschanged', target: synth };
+					if (typeof synth.onvoiceschanged === 'function') synth.onvoiceschanged(event);
+					(listeners.voiceschanged || []).forEach(function (fn) {
+						fn(event);
+					});
+				})
+				.catch(function () {
+					// Not the server's page (no access) or the IPC isn't up yet.
+					if (attempt < 3)
+						setTimeout(function () {
+							loadVoices(attempt + 1);
+						}, 1000);
+				});
+		}
+
+		try {
+			Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true });
+			Object.defineProperty(window, 'SpeechSynthesisUtterance', {
+				value: Utterance,
+				configurable: true,
+				writable: true
+			});
+		} catch (e) {
+			log('speech shim failed', e);
+			return;
+		}
+		loadVoices(0);
 	}
 
 	// ---- Notification taps and shared files -------------------------------------------
