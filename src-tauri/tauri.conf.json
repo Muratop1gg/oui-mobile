@@ -10,14 +10,7 @@
 		"beforeBuildCommand": "npm run build"
 	},
 	"app": {
-		"windows": [
-			{
-				"title": "OUI Mobile",
-				"width": 420,
-				"height": 860,
-				"resizable": true
-			}
-		],
+		"windows": [],
 		"security": {
 			"csp": null
 		}

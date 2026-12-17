@@ -1,0 +1,21 @@
+# oui-push next to Open WebUI. Merge into the compose file that runs Open WebUI
+# (service and network names must match yours).
+services:
+  oui-push:
+    image: ghcr.io/muratop1gg/oui-push:latest
+    # or build from this folder: build: ./oui-mobile/server/oui-push
+    restart: unless-stopped
+    environment:
+      # How oui-push reaches Open WebUI inside Docker (checks the user's sign-in).
+      OPENWEBUI_URL: http://open-webui:8080
+      # Public address of this service, as the phone and Open WebUI see it.
+      PUBLIC_URL: https://ai.example.com/oui-push
+    volumes:
+      # google-services.json and service-account.json from your Firebase project.
+      - ./oui-push/config:/config:ro
+      # Registered phones.
+      - oui-push-data:/data
+    # No ports: the reverse proxy forwards https://ai.example.com/oui-push/ here (port 8787).
+
+volumes:
+  oui-push-data:
