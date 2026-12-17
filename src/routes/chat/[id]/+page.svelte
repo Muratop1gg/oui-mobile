@@ -10,7 +10,15 @@
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import MessageBubble from '#lib/components/chat/message-bubble.svelte';
-	import type { ChatEvent, ChatHistory, Model } from '#lib/api/types.js';
+	import type {
+		ChatEvent,
+		ChatHistory,
+		Machine,
+		Model,
+		ResolveToolCall,
+		ToolApprovalMode
+	} from '#lib/api/types.js';
+	import { storage } from '#lib/platform.js';
 	import { activeBranch, applyChatEvent } from '#lib/chat.js';
 	import { session } from '#lib/session.svelte.js';
 
@@ -22,15 +30,40 @@
 	let input = $state('');
 	let sending = $state(false);
 	let scroller = $state<HTMLElement | null>(null);
+	let machines = $state<Machine[]>([]);
+	/** '' = no machine: the agent works only on the server. */
+	let machineId = $state('');
+	let approvalMode = $state<ToolApprovalMode>('ask');
+	let resolving = $state(false);
+
+	const MACHINE_KEY = 'machine';
+	const APPROVAL_KEY = 'toolApprovalMode';
+	const approvalLabels: Record<ToolApprovalMode, string> = {
+		ask: 'Спрашивать',
+		full: 'Полный доступ',
+		auto: 'Авто'
+	};
+	const approvalModes = $derived<ToolApprovalMode[]>(
+		session.features.enable_tool_permissions_auto ? ['ask', 'auto', 'full'] : ['ask', 'full']
+	);
 
 	const messages = $derived(activeBranch(history));
 	const generating = $derived(messages.some((m) => m.role === 'assistant' && !m.done && !m.error));
 
-	async function load(id: string) {
+	async function load(id: string, force = false) {
 		const client = session.client;
 		if (!client) return;
+		// After the first message of a new chat the URL changes to its id; keep the
+		// local, already streaming copy instead of reloading a half-saved one.
+		if (!force && id !== 'new' && id === chatId) return;
 		try {
-			models = await client.getModels();
+			[models, machines] = await Promise.all([
+				client.getModels(),
+				client.getMachines().catch(() => [])
+			]);
+			const savedMachine = await storage.get<string>(MACHINE_KEY);
+			machineId = machines.some((m) => m.id === savedMachine) ? (savedMachine ?? '') : '';
+			approvalMode = (await storage.get<ToolApprovalMode>(APPROVAL_KEY)) ?? 'ask';
 			if (id === 'new') {
 				chatId = null;
 				title = 'Новый чат';
@@ -42,6 +75,8 @@
 				title = chat.title || chat.chat.title || 'Без названия';
 				history = chat.chat.history ?? { messages: {}, currentId: null };
 				model = chat.chat.models?.[0] ?? models[0]?.id ?? '';
+				if (chat.chat.params?.tool_approval_mode)
+					approvalMode = chat.chat.params.tool_approval_mode;
 				session.joinChat(chat.id);
 			}
 			await scrollToBottom();
@@ -122,7 +157,9 @@
 				userMessageId: userId,
 				assistantMessageId: assistantId,
 				content,
-				sessionId: socketId
+				sessionId: socketId,
+				machineId: machineId || null,
+				toolApprovalMode: session.features.enable_tool_permissions ? approvalMode : undefined
 			});
 			if (!chatId && res?.chat_id) {
 				chatId = res.chat_id;
@@ -135,6 +172,28 @@
 			};
 		} finally {
 			sending = false;
+		}
+	}
+
+	/** Approve, reject or answer a tool call; the server then continues the reply. */
+	async function resolve(messageId: string, body: ResolveToolCall) {
+		const client = session.client;
+		if (!client || !chatId || resolving) return;
+		resolving = true;
+		try {
+			await client.resolveToolCall(chatId, messageId, body);
+			const msg = history.messages[messageId];
+			const call = msg?.output?.find(
+				(o) => o.type === 'function_call' && o.call_id === body.call_id
+			);
+			if (call) call.status = body.action === 'reject' ? 'rejected' : 'queued';
+			if (msg) msg.done = false;
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : String(err));
+			// The call may have been resolved elsewhere (e.g. on the PC): reload the chat.
+			await load(chatId, true);
+		} finally {
+			resolving = false;
 		}
 	}
 
@@ -162,12 +221,57 @@
 		</Select.Content>
 	</Select.Root>
 </header>
+{#if machines.length || session.features.enable_tool_permissions}
+	<div class="flex gap-2 px-2 pb-2">
+		{#if machines.length}
+			<Select.Root
+				type="single"
+				bind:value={machineId}
+				onValueChange={(v) => void storage.set(MACHINE_KEY, v || null)}
+			>
+				<Select.Trigger size="sm" class="min-w-0 flex-1">
+					<span class="truncate">
+						{machines.find((m) => m.id === machineId)?.name ?? 'Без машины'}
+					</span>
+				</Select.Trigger>
+				<Select.Content>
+					<Select.Item value="" label="Без машины">Без машины</Select.Item>
+					{#each machines as m (m.id)}
+						<Select.Item value={m.id} label={m.name}>{m.name}</Select.Item>
+					{/each}
+				</Select.Content>
+			</Select.Root>
+		{/if}
+		{#if session.features.enable_tool_permissions}
+			<Select.Root
+				type="single"
+				bind:value={approvalMode}
+				onValueChange={(v) => void storage.set(APPROVAL_KEY, v)}
+			>
+				<Select.Trigger size="sm" class="min-w-0 flex-1">
+					<span class="truncate">{approvalLabels[approvalMode]}</span>
+				</Select.Trigger>
+				<Select.Content>
+					{#each approvalModes as mode (mode)}
+						<Select.Item value={mode} label={approvalLabels[mode]}>
+							{approvalLabels[mode]}
+						</Select.Item>
+					{/each}
+				</Select.Content>
+			</Select.Root>
+		{/if}
+	</div>
+{/if}
 <Separator />
 
 <main bind:this={scroller} class="flex-1 overflow-y-auto">
 	<div class="mx-auto flex max-w-3xl flex-col gap-4 p-4">
 		{#each messages as message (message.id)}
-			<MessageBubble {message} />
+			<MessageBubble
+				{message}
+				busy={resolving}
+				onresolve={(body: ResolveToolCall) => resolve(message.id, body)}
+			/>
 		{/each}
 	</div>
 </main>

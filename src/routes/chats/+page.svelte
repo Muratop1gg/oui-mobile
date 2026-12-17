@@ -4,6 +4,7 @@
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import MessageSquareIcon from '@lucide/svelte/icons/message-square';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -22,6 +23,20 @@
 	}
 
 	onMount(load);
+
+	// Keep the list fresh: new chats, titles, running replies and pending approvals.
+	$effect(() =>
+		session.onEvent((e) => {
+			const type = e.data?.type;
+			if (type === 'chat:list' || type === 'chat:title') void load();
+			else if (type === 'chat:active' && chats) {
+				const chat = chats.find((c) => c.id === e.chat_id);
+				if (!chat) return void load();
+				chat.active = Boolean(e.data.data?.active);
+				chat.pending_approval = Boolean(e.data.data?.pending_approval);
+			}
+		})
+	);
 
 	function when(ts: number) {
 		return new Date(ts * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });

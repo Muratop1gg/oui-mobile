@@ -1,7 +1,7 @@
 import type { Socket } from 'socket.io-client';
 import { OpenWebUIClient } from '#lib/api/client.js';
 import { connectSocket } from '#lib/api/socket.js';
-import type { ChatEvent, SessionUser } from '#lib/api/types.js';
+import type { ChatEvent, ServerConfig, SessionUser } from '#lib/api/types.js';
 import { storage } from '#lib/platform.js';
 
 const SERVER_KEY = 'server';
@@ -15,6 +15,8 @@ class Session {
 	serverName = $state<string>('Open WebUI');
 	user = $state<SessionUser | null>(null);
 	connected = $state(false);
+	/** Server features visible to the signed-in user (tool permissions, machines, ...). */
+	features = $state<NonNullable<ServerConfig['features']>>({});
 	ready = $state(false);
 
 	client = $derived(this.serverUrl ? new OpenWebUIClient(this.serverUrl, this.user?.token) : null);
@@ -56,6 +58,7 @@ class Session {
 		this.#socket = null;
 		this.connected = false;
 		this.user = null;
+		this.features = {};
 		void storage.set(TOKEN_KEY, null);
 	}
 
@@ -77,6 +80,13 @@ class Session {
 	#setUser(user: SessionUser) {
 		this.user = user;
 		if (!this.serverUrl) return;
+		void new OpenWebUIClient(this.serverUrl, user.token)
+			.getConfig()
+			.then((config) => {
+				this.features = config?.features ?? {};
+				if (config?.name) this.serverName = config.name;
+			})
+			.catch(() => {});
 		this.#socket?.disconnect();
 		this.#socket = connectSocket(this.serverUrl, user.token, (e) => {
 			for (const l of this.#listeners) l(e);

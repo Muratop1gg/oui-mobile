@@ -1,5 +1,14 @@
 import { httpFetch } from '#lib/platform.js';
-import type { Chat, ChatListItem, Model, ServerConfig, SessionUser } from './types';
+import type {
+	Chat,
+	ChatListItem,
+	Machine,
+	Model,
+	ResolveToolCall,
+	ServerConfig,
+	SessionUser,
+	ToolApprovalMode
+} from './types';
 
 export class ApiError extends Error {
 	constructor(
@@ -48,7 +57,7 @@ export class OpenWebUIClient {
 		return (text ? JSON.parse(text) : null) as T;
 	}
 
-	/** Public endpoint; used to check that the domain really is an Open WebUI server. */
+	/** Public endpoint; with a token it also lists the server's enabled features. */
 	getConfig() {
 		return this.request<ServerConfig>('/api/config');
 	}
@@ -67,6 +76,22 @@ export class OpenWebUIClient {
 	async getModels(): Promise<Model[]> {
 		const res = await this.request<{ data: Model[] }>('/api/models');
 		return res?.data ?? [];
+	}
+
+	/** Open Terminal machines the agent can use (empty when the feature is off). */
+	async getMachines(): Promise<Machine[]> {
+		return (await this.request<Machine[]>('/api/v1/machines/')) ?? [];
+	}
+
+	/**
+	 * Approves, rejects or answers a tool call that waits for the user.
+	 * The server then continues the reply and streams it over Socket.IO.
+	 */
+	resolveToolCall(chatId: string, messageId: string, body: ResolveToolCall) {
+		return this.request<{ status: boolean; run_ids?: string[] }>(
+			`/api/v1/chats/${chatId}/messages/${messageId}/resolve`,
+			{ method: 'POST', body: JSON.stringify(body) }
+		);
 	}
 
 	getChats(page = 1) {
@@ -95,6 +120,10 @@ export class OpenWebUIClient {
 		assistantMessageId: string;
 		content: string;
 		sessionId: string;
+		/** Open Terminal machine for the agent's commands and files. */
+		machineId?: string | null;
+		/** "ask" pauses before each tool call until the user approves it. */
+		toolApprovalMode?: ToolApprovalMode;
 	}) {
 		return this.request<{ status: boolean; run_ids?: string[]; chat_id?: string }>(
 			'/api/chat/completions',
@@ -107,6 +136,10 @@ export class OpenWebUIClient {
 					parent_id: opts.parentId,
 					id: opts.assistantMessageId,
 					session_id: opts.sessionId,
+					...(opts.machineId ? { machine_id: opts.machineId } : {}),
+					...(opts.toolApprovalMode
+						? { params: { tool_approval_mode: opts.toolApprovalMode } }
+						: {}),
 					user_message: {
 						id: opts.userMessageId,
 						role: 'user',
