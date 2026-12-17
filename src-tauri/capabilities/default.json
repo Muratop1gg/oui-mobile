@@ -1,16 +1,23 @@
 {
 	"$schema": "../gen/schemas/desktop-schema.json",
 	"identifier": "default",
-	"description": "Permissions for the main window",
+	"description": "Bundled start page (server address). The server pages get oui-native only, at runtime.",
 	"windows": ["main"],
 	"permissions": [
 		"core:default",
 		"store:default",
 		"opener:default",
-		"unified-push:default",
+		"oui-native:default",
 		{
 			"identifier": "http:default",
-			"allow": [{ "url": "https://*" }, { "url": "http://*" }]
+			"allow": [
+				{
+					"url": "https://*"
+				},
+				{
+					"url": "http://*"
+				}
+			]
 		}
 	]
 }

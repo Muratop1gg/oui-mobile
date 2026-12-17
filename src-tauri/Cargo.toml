@@ -24,4 +24,4 @@ tauri-plugin-log = "2"
 tauri-plugin-http = "2.10"
 tauri-plugin-store = "2.5"
 tauri-plugin-opener = "2.7"
-tauri-plugin-unified-push = { path = "plugins/unified-push" }
+tauri-plugin-oui-native = { path = "plugins/oui-native" }

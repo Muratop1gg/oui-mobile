@@ -1,0 +1,18 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = """
+Everything OUI Mobile needs from its native plugin: read/write the server and push-service
+addresses, set up Firebase push, take a tapped notification or files shared to the app,
+capture the screen and check/request the notification permission.
+"""
+permissions = [
+  "allow-set-config",
+  "allow-get-config",
+  "allow-init-push",
+  "allow-take-opened-notification",
+  "allow-take-shared-files",
+  "allow-capture-screen",
+  "allow-check-permissions",
+  "allow-request-permissions",
+]

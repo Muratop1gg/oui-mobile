@@ -1,0 +1,16 @@
+{
+	"name": "oui-push",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Push notifications from Open WebUI to the OUI Mobile app (Firebase Cloud Messaging)",
+	"license": "MIT",
+	"type": "module",
+	"engines": {
+		"node": ">=22.18"
+	},
+	"scripts": {
+		"start": "node src/main.ts",
+		"test": "node --test src/*.test.ts",
+		"check": "tsc --noEmit"
+	}
+}

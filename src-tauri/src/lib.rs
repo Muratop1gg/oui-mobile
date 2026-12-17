@@ -1,15 +1,37 @@
+//! OUI Mobile: a native shell around the user's own Open WebUI server.
+//!
+//! The first screen (bundled SvelteKit page) asks for the server address. After that the
+//! main webview shows the server's own web interface, so the app always looks and works
+//! like Open WebUI in the browser, in the server's version. Native extras (push, screen
+//! capture, shared files) come from the `oui-native` plugin through `bridge.js`, which is
+//! injected into every page.
+
+use tauri::{Url, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_opener::OpenerExt;
+
+/// Script injected into every page; only acts on the user's server (see the file).
+const BRIDGE: &str = include_str!("bridge.js");
+
+/// True for the bundled start page (production and `tauri dev`).
+fn is_app_page(url: &Url) -> bool {
+    url.scheme() == "tauri"
+        || url.host_str() == Some("tauri.localhost")
+        || (cfg!(debug_assertions)
+            && matches!(url.host_str(), Some("localhost") | Some("127.0.0.1")))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        // REST calls go through Rust so they are not blocked by CORS on the user's server.
+        // Checks the server address from the start page without CORS.
         .plugin(tauri_plugin_http::init())
-        // Server list and session tokens.
+        // Saved server address.
         .plugin(tauri_plugin_store::Builder::default().build())
-        // Opens the browser for the native-session sign-in.
+        // Links that leave the server open in the system browser.
         .plugin(tauri_plugin_opener::init())
-        // Push notifications on Android, without Firebase.
-        .plugin(tauri_plugin_unified_push::init())
-        .setup(|app| {
+        // Push (Firebase), screen capture, shared files, permissions.
+        .plugin(tauri_plugin_oui_native::init())
+        .setup(move |app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
@@ -17,6 +39,25 @@ pub fn run() {
                         .build(),
                 )?;
             }
+
+            let handle = app.handle().clone();
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+                .title("OUI Mobile")
+                .initialization_script(BRIDGE)
+                .on_navigation(move |url| {
+                    if !matches!(url.scheme(), "http" | "https") || is_app_page(url) {
+                        return true;
+                    }
+                    let server = tauri_plugin_oui_native::server_origin(&handle);
+                    if server.as_deref() == Some(&url.origin().ascii_serialization()) {
+                        return true;
+                    }
+                    // Anything else (docs, sources, OAuth providers) opens in the browser.
+                    let _ = handle.opener().open_url(url.as_str(), None::<&str>);
+                    false
+                })
+                .build()?;
+
             Ok(())
         })
         .run(tauri::generate_context!())

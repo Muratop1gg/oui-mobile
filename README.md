@@ -1,38 +1,119 @@
 # OUI Mobile
 
-Open-source mobile client for [Open WebUI](https://openwebui.com). Android first, iOS later.
+Open-source Android app for your own [Open WebUI](https://openwebui.com) server (iOS later).
 
-The app is only a client: models and agents keep running on your Open WebUI server, and
-agents reach your PC through Open Terminal. On first launch you enter your server's domain
-and sign in.
+The app opens your server's own web interface, so it looks and works exactly like Open WebUI in
+the browser, always in your server's version: chats, agents, voice mode, channels, notes,
+automations, admin settings. On top of that it adds what a browser tab can't do on a phone:
 
-> OUI Mobile is not affiliated with or maintained by the official Open WebUI team.
+- **Push notifications** through Firebase, sent by a small `oui-push` service next to Open WebUI
+  (answer finished, chat failed, channel message, calendar alert, failed automation). Tapping one
+  opens that chat.
+- **Microphone and speaker** for voice mode and dictation, **camera and gallery** for attachments.
+- **Screenshot to chat**: long press on the app icon → _Снимок в чат_, allow screen capture, go to
+  the screen you want and tap _Снимок_ in the notification. The picture is attached to the message.
+- **Share to chat** from any app (photos, files, text): _Share_ → _Отправить в чат_.
+- _Сменить сервер_ in the same long-press menu.
 
-## Status
+> OUI Mobile is not affiliated with or maintained by the official Open WebUI team. It does not
+> include Open WebUI code: it shows the web interface served by your own server.
 
-| Area                                                 | State   |
-| ---------------------------------------------------- | ------- |
-| Server address + email/password sign-in              | done    |
-| Chat list, chat with streaming replies, model picker | done    |
-| Sign-in via Open WebUI native sessions (PKCE)        | planned |
-| Agents: tool calls, approvals, `ask_user`            | planned |
-| Push notifications (UnifiedPush)                     | planned |
-| Automations (scheduled tasks)                        | planned |
+## How it works
 
-## Stack
+```
+Phone (OUI Mobile)                         Your server (Docker)
+┌──────────────────────────┐              ┌──────────────────────────────┐
+│ start page: server addr  │──HTTPS──────▶│ Open WebUI (web UI + API)    │
+│ WebView: Open WebUI UI   │              │   notification target ───┐   │
+│  + bridge.js (injected)  │──/register──▶│ oui-push ◀───webhook─────┘   │
+│ native plugin (Kotlin)   │◀────FCM──────│   └──▶ Firebase Cloud Msg    │
+└──────────────────────────┘              └──────────────────────────────┘
+```
 
-- [Tauri 2](https://v2.tauri.app) for the Android/iOS shell
-- SvelteKit (SPA, `adapter-static`) + TypeScript
-- Tailwind CSS 4 + [shadcn-svelte](https://shadcn-svelte.com) (neutral theme)
-- `socket.io-client` for streaming, Tauri HTTP plugin for REST (no CORS setup needed on the server)
+- `src/` — the bundled start page (SvelteKit + shadcn-svelte): asks for the server, checks it,
+  then opens it in the same window.
+- `src-tauri/src/lib.rs` — the window; links to other sites open in the system browser.
+- `src-tauri/src/bridge.js` — injected into the server's pages: registers push after sign-in,
+  opens tapped notifications, attaches shared files and screenshots.
+- `src-tauri/plugins/oui-native` — Tauri plugin: Firebase (configured at runtime, no
+  `google-services.json` in the APK), notifications, screen capture, share target, permissions.
+  Only pages of the server you connected to may call it.
+- `server/oui-push` — the push service (Node, no dependencies).
+
+## Push setup
+
+Push needs a free Firebase project (the same thing every Android app uses for notifications)
+and the `oui-push` container next to Open WebUI. Keep the two key files private: don't commit
+them and don't send them to anyone.
+
+1. **Firebase project.** In the [Firebase console](https://console.firebase.google.com) create a
+   project (Analytics not needed). Add an **Android app** with the package name
+   `io.github.muratop1gg.ouimobile`; for the debug APK from CI add a second one,
+   `io.github.muratop1gg.ouimobile.debug`. Download **google-services.json** (after adding the
+   last app, it lists both).
+2. **Service account key.** Project settings → _Service accounts_ → _Generate new private key_.
+   Save it as **service-account.json**.
+3. **Run oui-push.** Put both files into a folder, e.g. `oui-push/config/`, next to your
+   Open WebUI `docker-compose.yml`, and add the service from
+   [`server/oui-push/docker-compose.example.yml`](server/oui-push/docker-compose.example.yml):
+   `OPENWEBUI_URL` is how the container reaches Open WebUI (`http://open-webui:8080` on the same
+   Docker network), `PUBLIC_URL` is its public address.
+4. **Reverse proxy.** Forward `https://<your domain>/oui-push/` to the container's port 8787,
+   for example:
+
+   ```nginx
+   location /oui-push/ {
+       proxy_pass http://oui-push:8787;
+   }
+   ```
+
+   ```caddy
+   handle /oui-push/* {
+       reverse_proxy oui-push:8787
+   }
+   ```
+
+   Check: `https://<your domain>/oui-push/health` answers `{"ok":true}`. Another address works
+   too; then enter it in the app under _Настроить уведомления_.
+
+5. **Open WebUI.** Admin Panel → Settings → General → turn on **User Webhooks**
+   (`ENABLE_USER_WEBHOOKS`). Non-admin users also need the _Webhooks_ permission
+   (Admin Panel → Users → Groups / default permissions).
+6. Open the app and sign in. It asks for the notification permission, registers the phone and
+   creates the notification target _oui-mobile_ in your Open WebUI settings (Settings →
+   Notifications). The _Test_ button there sends a test push.
+
+Open WebUI only sends webhooks to public addresses. If your server can't reach its own domain
+from inside the home network (no NAT loopback), set `ENABLE_LOCAL_WEB_FETCH=true` in Open WebUI
+and `PUBLIC_URL=http://oui-push:8787` in oui-push.
+
+### oui-push API
+
+| Method and path       | What                                                                          |
+| --------------------- | ----------------------------------------------------------------------------- |
+| `GET /config`         | public Firebase settings for the app (from `google-services.json`)            |
+| `POST /register`      | `Authorization: Bearer <Open WebUI token>`, `{token}` → `{hookPath, hookUrl}` |
+| `POST /unregister`    | same auth, `{token}`                                                          |
+| `POST /hook/<secret>` | Open WebUI webhook → FCM to all phones of that user                           |
+| `GET /health`         | `{"ok":true}`                                                                 |
+
+Environment: `OPENWEBUI_URL`, `PUBLIC_URL`, `CONFIG_DIR` (`/config`), `DATA_DIR` (`/data`),
+`PORT` (8787), `BASE_PATH` (`/oui-push`, stripped from requests if present).
+
+## Server requirements
+
+- Open WebUI reachable over HTTPS on your domain, with WebSockets passed through by the reverse
+  proxy (`/ws/socket.io`).
+- Sign-in with an external SSO provider (OAuth) opens in the system browser and does not come
+  back to the app yet; email/password and LDAP sign-in work.
 
 ## Development
 
 ```sh
 npm install
-npm run dev            # in a browser (the server must allow CORS for http://localhost:1420)
-npm run check          # type check
-npx tauri dev          # desktop window
+npm run dev            # start page in a browser
+npm run check && npm run lint
+cd server/oui-push && npm test
 ```
 
 ### Android
@@ -47,22 +128,8 @@ npx tauri android dev    # run on a device or emulator
 npx tauri android build --apk
 ```
 
-CI builds a debug APK on every push to `main` (Actions → _Android APK_ → artifacts).
-
-## Server requirements
-
-- Open WebUI reachable over HTTPS on your domain, with WebSockets passed through by the reverse proxy (`/ws/socket.io`).
-- For notifications later: `ENABLE_USER_WEBHOOKS`. For scheduled tasks: `ENABLE_AUTOMATIONS`.
-
-## Project layout
-
-```
-src/lib/api/        REST client, Socket.IO, response types
-src/lib/session.svelte.ts   server, signed-in user, live socket
-src/lib/components/ui/      shadcn-svelte components (generated, edit freely)
-src/routes/         connect → login → chats → chat/[id]
-src-tauri/          Tauri shell and plugins (http, store, opener)
-```
+CI builds a debug APK on every push to `main` (Actions → _Android APK_ → artifacts) and publishes
+the `oui-push` image to `ghcr.io/muratop1gg/oui-push`.
 
 ## License
 
