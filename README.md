@@ -104,8 +104,8 @@ Environment: `OPENWEBUI_URL`, `PUBLIC_URL`, `CONFIG_DIR` (`/config`), `DATA_DIR`
 
 - Open WebUI reachable over HTTPS on your domain, with WebSockets passed through by the reverse
   proxy (`/ws/socket.io`).
-- Sign-in with an external SSO provider (OAuth) opens in the system browser and does not come
-  back to the app yet; email/password and LDAP sign-in work.
+- Sign-in with SSO (OAuth/OIDC) happens inside the app: pages of the identity provider stay in
+  the app from `/oauth/<provider>/login` until the server shows a page again.
 
 ## Development
 

@@ -6,6 +6,9 @@
 //! capture, shared files) come from the `oui-native` plugin through `bridge.js`, which is
 //! injected into every page.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use tauri::{Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
@@ -41,6 +44,7 @@ pub fn run() {
             }
 
             let handle = app.handle().clone();
+            let sign_in = Arc::new(AtomicBool::new(false));
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("OUI Mobile")
                 .initialization_script(BRIDGE)
@@ -50,9 +54,16 @@ pub fn run() {
                     }
                     let server = tauri_plugin_oui_native::server_origin(&handle);
                     if server.as_deref() == Some(&url.origin().ascii_serialization()) {
+                        // Open WebUI's SSO sign-in starts at /oauth/<provider>/login and comes
+                        // back to /oauth/<provider>/callback: keep the provider's pages in
+                        // the app until the server shows another page.
+                        sign_in.store(url.path().starts_with("/oauth/"), Ordering::Relaxed);
                         return true;
                     }
-                    // Anything else (docs, sources, OAuth providers) opens in the browser.
+                    if sign_in.load(Ordering::Relaxed) {
+                        return true;
+                    }
+                    // Anything else (docs, sources, links in answers) opens in the browser.
                     let _ = handle.opener().open_url(url.as_str(), None::<&str>);
                     false
                 })
