@@ -1,9 +1,16 @@
 import { httpFetch } from '#lib/platform.js';
 import type {
+	Automation,
+	AutomationForm,
+	AutomationRun,
 	Chat,
 	ChatListItem,
+	InboxItem,
+	InboxPage,
 	Machine,
 	Model,
+	NotificationTarget,
+	NotificationTargetForm,
 	ResolveToolCall,
 	ServerConfig,
 	SessionUser,
@@ -153,5 +160,116 @@ export class OpenWebUIClient {
 				})
 			}
 		);
+	}
+
+	/** Schedules are read in the user's timezone, which only clients know. */
+	updateTimezone(timezone: string) {
+		return this.request<{ status: boolean }>('/api/v1/auths/update/timezone', {
+			method: 'POST',
+			body: JSON.stringify({ timezone })
+		});
+	}
+
+	// Automations (scheduled tasks)
+
+	/** Pages of 30. */
+	getAutomations(page = 1) {
+		return this.request<{ items: Automation[]; total: number }>(
+			`/api/v1/automations/list?page=${page}`
+		);
+	}
+
+	getAutomation(id: string) {
+		return this.request<Automation>(`/api/v1/automations/${id}`);
+	}
+
+	createAutomation(form: AutomationForm) {
+		return this.request<Automation>('/api/v1/automations/create', {
+			method: 'POST',
+			body: JSON.stringify(form)
+		});
+	}
+
+	/** Replaces the whole automation: send back the fields that were not edited too. */
+	updateAutomation(id: string, form: AutomationForm) {
+		return this.request<Automation>(`/api/v1/automations/${id}/update`, {
+			method: 'POST',
+			body: JSON.stringify(form)
+		});
+	}
+
+	toggleAutomation(id: string) {
+		return this.request<Automation>(`/api/v1/automations/${id}/toggle`, { method: 'POST' });
+	}
+
+	/** Starts a run in the background; its result shows up in the runs list later. */
+	runAutomation(id: string) {
+		return this.request<Automation>(`/api/v1/automations/${id}/run`, { method: 'POST' });
+	}
+
+	deleteAutomation(id: string) {
+		return this.request<boolean>(`/api/v1/automations/${id}/delete`, { method: 'DELETE' });
+	}
+
+	getAutomationRuns(id: string, skip = 0, limit = 20) {
+		return this.request<AutomationRun[]>(
+			`/api/v1/automations/${id}/runs?skip=${skip}&limit=${limit}`
+		);
+	}
+
+	// Notifications
+
+	/** Marks everything as seen and returns the first page, with `is_new` on fresh items. */
+	openInbox() {
+		return this.request<InboxPage & { count: number }>('/api/v1/notifications/inbox/open', {
+			method: 'POST'
+		});
+	}
+
+	getInbox(cursor: string | null = null) {
+		const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+		return this.request<InboxPage>(`/api/v1/notifications/inbox${query}`);
+	}
+
+	/** Number of unseen items. */
+	async getInboxCount(): Promise<number> {
+		return (await this.request<{ count: number }>('/api/v1/notifications/inbox/count')).count;
+	}
+
+	markInboxRead(id: string) {
+		return this.request<InboxItem>(`/api/v1/notifications/inbox/${id}`, { method: 'PATCH' });
+	}
+
+	async getNotificationTargets(): Promise<NotificationTarget[]> {
+		const res = await this.request<{ targets: NotificationTarget[] }>(
+			'/api/v1/notifications/targets'
+		);
+		return res.targets;
+	}
+
+	createNotificationTarget(form: NotificationTargetForm) {
+		return this.request<NotificationTarget>('/api/v1/notifications/targets', {
+			method: 'POST',
+			body: JSON.stringify(form)
+		});
+	}
+
+	updateNotificationTarget(id: string, form: NotificationTargetForm) {
+		return this.request<NotificationTarget>(`/api/v1/notifications/targets/${id}`, {
+			method: 'PUT',
+			body: JSON.stringify(form)
+		});
+	}
+
+	deleteNotificationTarget(id: string) {
+		return this.request<{ ok: boolean }>(`/api/v1/notifications/targets/${id}`, {
+			method: 'DELETE'
+		});
+	}
+
+	testNotificationTarget(id: string) {
+		return this.request<{ ok: boolean }>(`/api/v1/notifications/targets/${id}/test`, {
+			method: 'POST'
+		});
 	}
 }

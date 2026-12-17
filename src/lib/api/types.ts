@@ -10,6 +10,7 @@ export interface ServerConfig {
 		enable_machines?: boolean;
 		enable_automations?: boolean;
 		enable_notifications?: boolean;
+		enable_user_webhooks?: boolean;
 		[key: string]: unknown;
 	};
 }
@@ -86,6 +87,7 @@ export interface SessionUser {
 	role: string;
 	profile_image_url?: string;
 	token: string;
+	permissions?: { features?: Record<string, boolean | undefined> };
 }
 
 export interface Model {
@@ -140,4 +142,109 @@ export interface ChatEvent {
 	chat_id: string;
 	message_id: string;
 	data: { type: string; data: Record<string, unknown> };
+}
+
+/*
+ * Automations (scheduled tasks), /api/v1/automations.
+ * All timestamps are epoch nanoseconds.
+ */
+
+export type AutomationTrigger =
+	| { type: 'schedule'; rrule: string }
+	| { type: 'webhook'; token?: string | null; allow_get?: boolean };
+
+/** What a run does. Fields the app does not edit are kept as the server sent them. */
+export interface AutomationAction {
+	/** "code" runs Python instead of a prompt; the app shows it but does not edit it. */
+	type: 'prompt' | 'code';
+	prompt?: string;
+	code?: string;
+	model_id: string;
+	machine?: { server_id: string; cwd?: string | null } | null;
+	target?: { type?: 'chat' | 'channel'; new_chat?: boolean; [key: string]: unknown } | null;
+	[key: string]: unknown;
+}
+
+export interface AutomationForm {
+	name: string;
+	folder_id?: string | null;
+	data: { triggers: AutomationTrigger[]; action: AutomationAction };
+	meta?: Record<string, unknown> | null;
+	is_active?: boolean;
+	expires_at?: number | null;
+}
+
+export interface AutomationRun {
+	id: string;
+	automation_id: string;
+	chat_id?: string | null;
+	status: 'success' | 'error' | (string & {});
+	error?: string | null;
+	output?: string | null;
+	created_at: number;
+}
+
+export interface Automation extends AutomationForm {
+	id: string;
+	user_id: string;
+	is_active: boolean;
+	last_run_at?: number | null;
+	next_run_at?: number | null;
+	created_at: number;
+	updated_at: number;
+	last_run?: AutomationRun | null;
+	/** Only in single-item responses, not in the list. */
+	next_runs?: number[] | null;
+	write_access?: boolean | null;
+}
+
+/*
+ * Notifications, /api/v1/notifications.
+ */
+
+/** Inbox row. Timestamps are epoch nanoseconds as strings. */
+export interface InboxItem {
+	id: string;
+	event_type: string;
+	resource_type?: string | null;
+	resource_id?: string | null;
+	object_type?: string | null;
+	object_id?: string | null;
+	actor?: { id: string; name: string } | null;
+	title: string;
+	preview: string;
+	data: Record<string, unknown>;
+	created_at: string;
+	seen_at: string | null;
+	read_at: string | null;
+	/** Only in the response of POST /inbox/open. */
+	is_new?: boolean;
+}
+
+export interface InboxPage {
+	items: InboxItem[];
+	next_cursor: string | null;
+}
+
+/** away: only when the user was not active anywhere for 3 minutes. */
+export type NotificationDelivery = 'away' | 'always';
+
+export interface NotificationTarget {
+	id: string;
+	type: 'webhook';
+	enabled: boolean;
+	events: string[];
+	delivery: NotificationDelivery;
+	/** The server never returns the full URL. */
+	config: { url_masked?: string };
+	is_default?: boolean;
+}
+
+export interface NotificationTargetForm {
+	id?: string;
+	type?: 'webhook';
+	enabled?: boolean;
+	events?: string[];
+	delivery?: NotificationDelivery;
+	config?: { url: string };
 }
