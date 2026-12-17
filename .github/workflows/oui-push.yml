@@ -28,7 +28,7 @@ jobs:
         with:
           node-version: 24
       - run: npm test
-      - run: npx -y -p typescript@6 -p @types/node@24 tsc -p .
+      - run: npm i --no-save typescript@6 @types/node@24 && npx tsc -p .
 
   image:
     needs: test
