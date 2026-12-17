@@ -1,0 +1,13 @@
+[package]
+name = "tauri-plugin-unified-push"
+version = "0.1.0"
+description = "Tauri 2 plugin wrapping the UnifiedPush Android connector, showing native notifications"
+edition = "2024"
+license = "MIT"
+links = "tauri-plugin-unified-push"
+
+[dependencies]
+tauri = { version = "2", default-features = false }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

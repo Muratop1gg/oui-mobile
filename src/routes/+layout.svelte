@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import { ModeWatcher } from 'mode-watcher';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
+	import { push } from '#lib/push.svelte.js';
 	import { session } from '#lib/session.svelte.js';
 	import type { LayoutProps } from './$types';
 
@@ -12,6 +13,11 @@
 
 	onMount(() => {
 		void session.restore();
+	});
+
+	// Keeps the server's push address current and opens tapped notifications.
+	$effect(() => {
+		if (session.user) void push.start();
 	});
 
 	// Send the user to the first screen they still need: server, then login, then chats.

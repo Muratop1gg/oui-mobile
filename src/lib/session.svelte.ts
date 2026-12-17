@@ -1,5 +1,5 @@
 import type { Socket } from 'socket.io-client';
-import { OpenWebUIClient } from '#lib/api/client.js';
+import { ApiError, OpenWebUIClient } from '#lib/api/client.js';
 import { connectSocket } from '#lib/api/socket.js';
 import type { ChatEvent, ServerConfig, SessionUser } from '#lib/api/types.js';
 import { storage } from '#lib/platform.js';
@@ -21,7 +21,13 @@ class Session {
 
 	client = $derived(this.serverUrl ? new OpenWebUIClient(this.serverUrl, this.user?.token) : null);
 
+	canUseAutomations = $derived(this.#allowed('enable_automations', 'automations'));
+	canUseInbox = $derived(Boolean(this.features.enable_notifications));
+	/** Push needs a notification webhook, which the server admin has to allow. */
+	canUsePush = $derived(this.#allowed('enable_user_webhooks', 'webhooks'));
+
 	#socket: Socket | null = null;
+	#signOutListeners = new Set<(client: OpenWebUIClient) => void>();
 	#listeners = new Set<Listener>();
 
 	/** Restores the saved server and token on app start. */
@@ -32,8 +38,10 @@ class Session {
 			try {
 				const user = await new OpenWebUIClient(this.serverUrl, token).getSessionUser();
 				this.#setUser({ ...user, token });
-			} catch {
-				await storage.set(TOKEN_KEY, null);
+			} catch (err) {
+				// Without a network the token is still good for the next start.
+				if (err instanceof ApiError && (err.status === 401 || err.status === 403))
+					await storage.set(TOKEN_KEY, null);
 			}
 		}
 		this.ready = true;
@@ -53,7 +61,21 @@ class Session {
 		this.#setUser(user);
 	}
 
+	/** A feature that is on and, for regular users, also permitted. */
+	#allowed(feature: string, permission: string): boolean {
+		if (!this.features[feature]) return false;
+		return this.user?.role === 'admin' || Boolean(this.user?.permissions?.features?.[permission]);
+	}
+
+	/** Called with the still working client of the user who is signing out. */
+	onSignOut(listener: (client: OpenWebUIClient) => void) {
+		this.#signOutListeners.add(listener);
+		return () => this.#signOutListeners.delete(listener);
+	}
+
 	signOut() {
+		const client = this.client;
+		if (client && this.user) for (const l of this.#signOutListeners) l(client);
 		this.#socket?.disconnect();
 		this.#socket = null;
 		this.connected = false;
@@ -86,6 +108,10 @@ class Session {
 				this.features = config?.features ?? {};
 				if (config?.name) this.serverName = config.name;
 			})
+			.catch(() => {});
+		// Like the web client: the server runs schedules in this timezone.
+		void new OpenWebUIClient(this.serverUrl, user.token)
+			.updateTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone)
 			.catch(() => {});
 		this.#socket?.disconnect();
 		this.#socket = connectSocket(this.serverUrl, user.token, (e) => {

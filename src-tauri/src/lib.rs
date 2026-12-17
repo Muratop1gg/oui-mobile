@@ -7,6 +7,8 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         // Opens the browser for the native-session sign-in.
         .plugin(tauri_plugin_opener::init())
+        // Push notifications on Android, without Firebase.
+        .plugin(tauri_plugin_unified_push::init())
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
