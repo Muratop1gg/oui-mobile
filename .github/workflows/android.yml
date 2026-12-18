@@ -1,9 +1,7 @@
 name: Android APK
 
+# Only on demand: Actions -> this workflow -> "Run workflow" (pick the branch).
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 jobs:

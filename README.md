@@ -128,8 +128,8 @@ npx tauri android dev    # run on a device or emulator
 npx tauri android build --apk
 ```
 
-CI builds a debug APK on every push to `main` (Actions → _Android APK_ → artifacts) and publishes
-the `oui-push` image to `ghcr.io/muratop1gg/oui-push`.
+CI runs only on demand: Actions → _Android APK_ → _Run workflow_ builds a debug APK (artifact);
+Actions → _oui-push_ → _Run workflow_ tests and publishes the image `ghcr.io/muratop1gg/oui-push`.
 
 ## License
 
