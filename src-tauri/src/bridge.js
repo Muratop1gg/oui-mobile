@@ -55,6 +55,7 @@
 				watchConnection();
 				rememberPage();
 				followTheme();
+				mobileSettings();
 				takePending();
 				document.addEventListener('visibilitychange', function () {
 					if (document.visibilityState !== 'visible') return;
@@ -192,6 +193,120 @@
 		});
 		window.addEventListener('online', check);
 		check();
+	}
+
+	// ---- Settings on a phone --------------------------------------------------------
+	//
+	// Open WebUI's settings (personal and admin) are one dialog with ~30 sections in a
+	// strip of tabs that scrolls sideways on a phone. Here they work like phone settings:
+	// a list of sections first, a section on the whole screen, "Back" (and the Android back
+	// gesture) returns to the list.
+
+	var SETTINGS_CSS = [
+		'.oui-set-list>div{min-height:0!important}',
+		'.oui-set-list #settings-tabs-container{flex:1 1 auto;min-height:0;overflow:hidden}',
+		'.oui-set-list #settings-tabs-container>div{min-height:0}',
+		'.oui-set-list #settings-tabs-container + div{display:none!important}',
+		'.oui-set-list #settings-tabs-container .tabs{flex-direction:column!important;flex-wrap:nowrap!important;' +
+			'overflow-x:hidden!important;overflow-y:auto!important;max-height:none!important;padding:4px 12px 24px!important;gap:2px!important}',
+		'.oui-set-list #settings-tabs-container .tabs [role=tablist]>span{display:none!important}',
+		'.oui-set-list #settings-tabs-container .tabs [role=tablist]:not([aria-label])::before,' +
+			'.oui-set-list #settings-tabs-container .tabs [role=tablist][aria-label=""]::before{content:"";display:block;' +
+			'margin:10px 12px;border-top:1px solid rgba(127,127,127,.25)}',
+		'.oui-set-list #settings-tabs-container .tabs [role=tablist][aria-label]::before{content:attr(aria-label);display:block;' +
+			'font-size:12px;opacity:.55;padding:16px 12px 6px;font-weight:500}',
+		'.oui-set-list #settings-tabs-container .tabs [role=tab]{width:100%!important;height:48px!important;font-size:15px!important;' +
+			'gap:14px!important;padding:0 12px!important;border-radius:12px!important;background:transparent!important}',
+		'.oui-set-list #settings-tabs-container .tabs [role=tab] svg{width:20px!important;height:20px!important;opacity:.8}',
+		'.oui-set-list #settings-tabs-container .tabs [role=tab]::after{content:"";margin-left:auto;width:8px;height:8px;' +
+			'border-right:2px solid currentColor;border-top:2px solid currentColor;transform:rotate(45deg);opacity:.35}',
+		'.oui-set-list #settings-tabs-container .tabs [role=tab]:active{background:rgba(127,127,127,.15)!important}',
+		'.oui-set-section #settings-tabs-container .tabs{display:none!important}',
+		'.oui-set-section #settings-tabs-container{border-bottom-width:0!important}'
+	].join('\n');
+
+	function mobileSettings() {
+		var phone = window.matchMedia('(max-width: 767px)');
+		var style = document.createElement('style');
+		style.textContent = SETTINGS_CSS;
+		document.head.appendChild(style);
+
+		var dialog = null;
+		var mode = null;
+
+		function nav() {
+			return dialog && dialog.querySelector('#settings-tabs-container');
+		}
+		function setMode(next) {
+			mode = next;
+			if (!dialog) return;
+			dialog.classList.toggle('oui-set-list', phone.matches && next === 'list');
+			dialog.classList.toggle('oui-set-section', phone.matches && next === 'section');
+			if (next === 'list') {
+				var tabs = dialog.querySelector('#settings-tabs-container .tabs');
+				if (tabs) tabs.scrollTop = 0;
+			}
+		}
+		function attach(found) {
+			dialog = found;
+			// Opened on a section (link, last place) or on the settings root.
+			var root =
+				/^\/(admin\/)?settings\/?$/.test(location.pathname) ||
+				/\/preferences$/.test(location.pathname);
+			setMode(root ? 'list' : 'section');
+		}
+
+		new MutationObserver(function () {
+			var found = document.querySelector('[role=dialog] #settings-tabs-container');
+			found = found && found.closest('[role=dialog]');
+			if (found && found !== dialog) attach(found);
+			else if (!found && dialog) {
+				dialog = null;
+				mode = null;
+			}
+		}).observe(document.body, { childList: true, subtree: true });
+
+		phone.addEventListener('change', function () {
+			setMode(mode);
+		});
+
+		document.addEventListener(
+			'click',
+			function (e) {
+				if (!dialog || !phone.matches) return;
+				var n = nav();
+				if (!n || !n.contains(e.target)) return;
+				var tab = e.target.closest('[role=tab]');
+				if (tab && mode === 'list') {
+					// Open WebUI switches the section (replacing the URL); then the section
+					// gets its own history entry so the back gesture returns to the list.
+					setTimeout(function () {
+						history.pushState(history.state, '', location.href);
+						setMode('section');
+					}, 0);
+					return;
+				}
+				var back = n.firstElementChild && n.firstElementChild.querySelector('button');
+				if (mode === 'section' && back && back.contains(e.target)) {
+					e.preventDefault();
+					e.stopImmediatePropagation();
+					history.back();
+				}
+			},
+			true
+		);
+
+		window.addEventListener(
+			'popstate',
+			function (e) {
+				if (dialog && phone.matches && mode === 'section') {
+					// Our own entry: back from a section to the list, the page stays.
+					e.stopImmediatePropagation();
+					setMode('list');
+				}
+			},
+			true
+		);
 	}
 
 	// ---- Speech: speechSynthesis on Android text-to-speech -----------------------------
