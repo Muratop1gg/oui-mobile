@@ -1,0 +1,42 @@
+# Add these services to the compose file that runs Open WebUI (same Docker network).
+# Chatterbox is built from a clone next to this file:
+#   git clone https://github.com/travisvn/chatterbox-tts-api
+services:
+  chatterbox:
+    build:
+      context: ./chatterbox-tts-api
+      dockerfile: docker/Dockerfile.gpu
+    environment:
+      - USE_MULTILINGUAL_MODEL=true
+      - EXAGGERATION=0.6 # default expressiveness; the tool can change it per user
+      - CFG_WEIGHT=0.5
+    volumes:
+      - chatterbox-models:/cache
+      - chatterbox-voices:/voices
+    ports:
+      - '127.0.0.1:4123:4123' # only to upload voices from the server itself
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  tts-router:
+    image: ghcr.io/muratop1gg/tts-router:latest
+    environment:
+      - UPSTREAM_URL=http://chatterbox:4123
+      # Optional: default voice per language when the user has not picked one.
+      # - DEFAULT_VOICES=ru:anna,en:emma
+    volumes:
+      - tts-router-data:/data
+    depends_on:
+      - chatterbox
+    restart: unless-stopped
+
+volumes:
+  chatterbox-models:
+  chatterbox-voices:
+  tts-router-data:

@@ -1,0 +1,16 @@
+{
+	"name": "tts-router",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Picks a Chatterbox voice by the language of the text for Open WebUI read-aloud",
+	"license": "MIT",
+	"type": "module",
+	"engines": {
+		"node": ">=22.18"
+	},
+	"scripts": {
+		"start": "node src/main.ts",
+		"test": "node --test src/*.test.ts",
+		"check": "tsc --noEmit"
+	}
+}
