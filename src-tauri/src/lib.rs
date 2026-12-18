@@ -28,8 +28,6 @@ pub fn run() {
     tauri::Builder::default()
         // Checks the server address from the start page without CORS.
         .plugin(tauri_plugin_http::init())
-        // Saved server address.
-        .plugin(tauri_plugin_store::Builder::default().build())
         // Links that leave the server open in the system browser.
         .plugin(tauri_plugin_opener::init())
         // Push (Firebase), screen capture, shared files, permissions.
@@ -45,7 +43,12 @@ pub fn run() {
 
             let handle = app.handle().clone();
             let sign_in = Arc::new(AtomicBool::new(false));
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+            // A saved server opens right away on its last page; the bridge shows a small
+            // "connecting" mark until it answers. Otherwise the start page asks for it.
+            let first = tauri_plugin_oui_native::start_url(app)
+                .map(WebviewUrl::External)
+                .unwrap_or_default();
+            WebviewWindowBuilder::new(app, "main", first)
                 .title("OUI Mobile")
                 .initialization_script(BRIDGE)
                 .on_navigation(move |url| {

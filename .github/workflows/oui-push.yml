@@ -1,11 +1,7 @@
 name: oui-push
 
+# Only on demand: Actions -> this workflow -> "Run workflow" (pick the branch).
 on:
-  push:
-    branches: [main]
-    paths: ['server/oui-push/**', '.github/workflows/oui-push.yml']
-  pull_request:
-    paths: ['server/oui-push/**', '.github/workflows/oui-push.yml']
   workflow_dispatch:
 
 jobs:
