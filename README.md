@@ -39,6 +39,7 @@ Phone (OUI Mobile)                         Your server (Docker)
   `google-services.json` in the APK), notifications, screen capture, share target, permissions.
   Only pages of the server you connected to may call it.
 - `server/oui-push` — the push service (Node, no dependencies).
+- `server/tts-router` — optional: picks a Chatterbox voice by language for read-aloud.
 
 ## Push setup
 
@@ -99,6 +100,51 @@ and `PUBLIC_URL=http://oui-push:8787` in oui-push.
 
 Environment: `OPENWEBUI_URL`, `PUBLIC_URL`, `CONFIG_DIR` (`/config`), `DATA_DIR` (`/data`),
 `PORT` (8787), `BASE_PATH` (`/oui-push`, stripped from requests if present).
+
+## Expressive voices (optional)
+
+Android WebView has no speech synthesis of its own, so read-aloud and voice mode sound best with a
+server TTS engine. For lively voices that run on your own GPU, use
+[Chatterbox](https://github.com/resemble-ai/chatterbox) through
+[chatterbox-tts-api](https://github.com/travisvn/chatterbox-tts-api), plus `server/tts-router`:
+
+```
+Open WebUI ──/v1/audio/speech──▶ tts-router ──▶ Chatterbox (GPU)
+            picks a voice by the language of the text (Cyrillic → ru, Latin → en)
+            and the voice/expressiveness the user chose through the tool
+```
+
+Chatterbox speaks the language stored with the voice, so the router is what makes Russian replies
+sound Russian and English replies English.
+
+1. Add the services from [`server/tts-router/docker-compose.example.yml`](server/tts-router/docker-compose.example.yml)
+   to your compose (needs an NVIDIA GPU and the NVIDIA Container Toolkit), then
+   `docker compose up -d --build chatterbox tts-router`. The first start downloads the model.
+2. Upload voices, 10–30 s of clean speech each (wav/mp3/flac/m4a/ogg, up to 10 MB). Each voice has
+   one language; upload as many per language as you like:
+   ```sh
+   curl -X POST http://127.0.0.1:4123/voices -F "voice_file=@anna.wav"  -F "voice_name=anna"  -F "language=ru"
+   curl -X POST http://127.0.0.1:4123/voices -F "voice_file=@boris.wav" -F "voice_name=boris" -F "language=ru"
+   curl -X POST http://127.0.0.1:4123/voices -F "voice_file=@emma.wav"  -F "voice_name=emma"  -F "language=en"
+   curl http://127.0.0.1:4123/voices                                  # list
+   curl -X DELETE http://127.0.0.1:4123/voices/boris                  # delete
+   ```
+3. Open WebUI → Admin Panel → Settings → Audio → Text-to-Speech: engine **OpenAI**, API base URL
+   `http://tts-router:4124/v1`, API key `none`, model `tts-1`, voice **auto**. Speech-to-text:
+   leave the language empty so Whisper detects it.
+4. To let the model switch voices on request ("говори голосом Бориса", "поживее"), add
+   [`server/tts-router/openwebui-tool.py`](server/tts-router/openwebui-tool.py) under
+   Workspace → Tools and enable it for the model. It can list voices, pick a voice per language and
+   set expressiveness (0.3 calm … 0.8 lively … 1.5 dramatic).
+5. Choices are global unless Open WebUI forwards the user: set `ENABLE_FORWARD_USER_INFO_HEADERS=true`
+   in Open WebUI for a voice per user. That header also goes to your model connections.
+
+Open WebUI caches audio by text, so a sentence it has already read keeps its old voice. Keep
+ports 4123/4124 off the internet: tts-router has no sign-in.
+
+tts-router environment: `UPSTREAM_URL` (`http://chatterbox:4123`), `DEFAULT_VOICES`
+(`ru:anna,en:emma`), `CYRILLIC_LANGUAGE` (`ru`), `LATIN_LANGUAGE` (`en`), `USER_HEADER`
+(`X-OpenWebUI-User-Id`), `DATA_DIR` (`/data`), `PORT` (4124).
 
 ## Server requirements
 
